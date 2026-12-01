@@ -1,0 +1,354 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<title>Voxel Bouquet</title>
+<style>
+:root{
+  --bg:#0d0b0a;
+  --fg:#f3ecdf;
+  --bar:rgba(30,26,22,.82);
+  box-sizing:border-box;
+}
+html,body{
+  width:100%;
+  height:100%;
+  margin:0;
+  padding:0;
+  background:var(--bg);
+  overflow:hidden;
+  touch-action:none;
+  -webkit-user-select:none;
+  user-select:none;
+  font-family:system-ui,-apple-system,"Segoe UI",Tahoma,sans-serif;
+}
+canvas{
+  display:block;
+  width:100vw;
+  height:100vh;
+}
+#status{
+  position:fixed;
+  inset:0;
+  display:flex;
+  align-items:center;
+  justify-content:center;
+  text-align:center;
+  color:var(--fg);
+  padding:24px;
+  font-size:15px;
+  pointer-events:none;
+}
+#bar{
+  position:fixed;
+  left:12px;
+  right:12px;
+  bottom:calc(14px + env(safe-area-inset-bottom,0px));
+  display:flex;
+  gap:12px;
+  align-items:center;
+  justify-content:center;
+  padding:10px 14px;
+  border-radius:16px;
+  background:var(--bar);
+  color:var(--fg);
+  backdrop-filter:blur(8px);
+  -webkit-backdrop-filter:blur(8px);
+  transition:opacity .4s;
+  max-width:420px;
+  margin:auto;
+  font-size:14px;
+  z-index:10;
+}
+#bar.hide{opacity:0;pointer-events:none}
+button{
+  background:#e8c36a;
+  border:0;
+  border-radius:10px;
+  padding:8px 14px;
+  font:inherit;
+  color:#2a2116;
+  font-weight:600;
+  cursor:pointer;
+}
+input[type=range]{flex:1;accent-color:#e8c36a}
+</style>
+</head>
+<body>
+<div id="status">جاري التحميل...</div>
+<canvas id="c"></canvas>
+<div id="bar">
+  <button id="pp">إيقاف</button>
+  <span>السرعة</span>
+  <input id="sp" type="range" min="0" max="3" step="0.1" value="1">
+</div>
+
+<script>
+function loadThree(urls, onReady, onFail) {
+  if (!urls.length) return onFail();
+  var s = document.createElement("script");
+  s.src = urls[0];
+  s.onload = function() {
+    if (window.THREE) onReady();
+    else loadThree(urls.slice(1), onReady, onFail);
+  };
+  s.onerror = function() {
+    loadThree(urls.slice(1), onReady, onFail);
+  };
+  document.head.appendChild(s);
+}
+
+loadThree([
+  "https://cdn.jsdelivr.net/npm/three@0.128.0/build/three.min.js",
+  "https://unpkg.com/three@0.128.0/build/three.min.js",
+  "https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"
+], initApp, function() {
+  document.getElementById("status").textContent = "تعذّر تحميل مكتبة العرض ثلاثي الأبعاد. تأكد من الاتصال بالإنترنت وأعد المحاولة.";
+});
+
+function initApp() {
+  var statusEl = document.getElementById("status");
+  try {
+    var V = new Map();
+    function set(x, y, z, c) { V.set(x + "," + y + "," + z, [x, y, z, c]); }
+    var seed = 7;
+    function rnd() { seed = (seed * 16807) % 2147483647; return seed / 2147483647; }
+    function shade(hex, k) { var c = new THREE.Color(hex); c.multiplyScalar(k); return c; }
+    function G(h, k) { return shade(h, k || 1); }
+    function RB(y) { var t = (y - 3) / 17; return 2.2 + 8.8 * Math.pow(Math.max(t, 0), 0.85); }
+
+    // basket (wicker cone)
+    for (var y = 3; y <= 20; y++) {
+      var R = RB(y);
+      for (var x = -13; x <= 13; x++) for (var z = -13; z <= 13; z++) {
+        var d = Math.sqrt(x * x + z * z);
+        if (d <= R && d >= R - 1.6) {
+          var an = Math.atan2(z, x);
+          var cell = (Math.floor(an * R / 1.5) + y) & 1, k = cell ? 1 : 0.8;
+          if (y % 3 === 0) k *= 0.82;
+          set(x, y, z, G(y >= 19 ? "#dcb676" : "#c1904f", k));
+        } else if (d < R - 1.6 && y >= 15) {
+          set(x, y, z, G("#4f7a35", 0.6));
+        }
+      }
+    }
+
+    // stems + bow
+    for (var y = -2; y <= 3; y++) for (var x = -1; x <= 1; x++) for (var z = -1; z <= 1; z++) {
+      set(x, y, z, G("#4f7a35", 0.8 + 0.1 * ((x + z + y) & 1)));
+    }
+    for (var y = 2; y <= 4; y++) for (var x = -4; x <= 4; x++) for (var z = -4; z <= 4; z++) {
+      var d = Math.sqrt(x * x + z * z);
+      if (d <= RB(Math.max(y, 3)) + 0.9 && d >= 1.5 && y <= 4) {
+        set(x, y, z, G("#f2c230", 0.9 + 0.1 * ((x + z) & 1)));
+      }
+    }
+
+    function blob(cx, cy, cz, rx, ry, rz, c) {
+      for (var x = -rx; x <= rx; x++) for (var y = -ry; y <= ry; y++) for (var z = -rz; z <= rz; z++) {
+        if (x * x / (rx * rx) + y * y / (ry * ry) + z * z / (rz * rz) <= 1.05) {
+          set(cx + x, cy + y, cz + z, c);
+        }
+      }
+    }
+    blob(-5, 4, 3, 3, 2, 2, G("#e8b52a"));
+    blob(5, 4, 3, 3, 2, 2, G("#e8b52a"));
+    blob(-6, 1, 3, 2, 3, 1, G("#f2c230", 0.9));
+    blob(6, 1, 3, 2, 3, 1, G("#f2c230", 0.9));
+    blob(0, 3, 4, 2, 2, 1, G("#f8d84e"));
+
+    // name plaque
+    var GL = {
+      B: ["110", "101", "110", "101", "110"],
+      A: ["010", "101", "111", "101", "101"],
+      S: ["011", "100", "010", "001", "110"],
+      M: ["101", "111", "111", "101", "101"],
+      L: ["100", "100", "100", "100", "111"]
+    };
+    var NAME = "BASSMALA", PW = 18;
+    for (var x = -PW; x <= PW; x++) for (var y = -11; y <= -3; y++) for (var z = -1; z <= 0; z++) {
+      var edge = (x === -PW || x === PW || y === -11 || y === -3);
+      set(x, y, z, edge ? G("#d9a93a", 0.95 + 0.1 * ((x + y) & 1)) : G("#f6ead0", 0.97 + 0.05 * ((x + y) & 1)));
+    }
+    for (var i = 0; i < NAME.length; i++) {
+      var g = GL[NAME[i]];
+      for (var r = 0; r < 5; r++) for (var c = 0; c < 3; c++) if (g[r][c] === "1") {
+        var px = -15 + i * 4 + c;
+        set(px, -5 - r, 1, G("#8a3a4a"));
+        set(-px, -5 - r, -2, G("#8a3a4a"));
+      }
+    }
+
+    // flowers
+    var PINK = ["#f4c2c8", "#e8a0ac", "#f9d8dc"],
+        CRIM = ["#c8284a", "#e0566e", "#a01c3a"],
+        YEL  = ["#f2c230", "#e8a91a", "#f9dc6a"],
+        HYD  = ["#f6d0d6", "#fbe6e8", "#eab0bb", "#ffffff", "#f2b9c4"];
+
+    function flower(cx, cy, cz, R, kind, pal) {
+      cx *= 1.35; cy = 24 + (cy - 24) * 1.25; cz *= 1.2; R *= 0.88;
+      var nx = cx, ny = cy - 24, nz = cz, nl = Math.sqrt(nx * nx + ny * ny + nz * nz) || 1;
+      nx /= nl; ny /= nl; nz /= nl;
+      var r = Math.ceil(R) + 1;
+      for (var dx = -r; dx <= r; dx++) for (var dy = -r; dy <= r; dy++) for (var dz = -r; dz <= r; dz++) {
+        var d = Math.sqrt(dx * dx + dy * dy + dz * dz), h = dx * nx + dy * ny + dz * nz, col;
+        if (kind === "daisy") {
+          if (Math.abs(h) > 1.1 || d > R + 0.5) continue;
+          if (h > 0.2 && d <= 1.9) col = G("#f2b01c", 0.95 + 0.1 * rnd());
+          else col = G("#ffffff", 0.88 + 0.12 * ((Math.floor(Math.atan2(dy, dx + dz * 0.5) * 4 + d) & 1)));
+          if (d <= 2.6 && d > 1.9) col = G("#f0d890");
+        } else {
+          if (d > R) continue;
+          if (kind === "hyd") col = G(HYD[Math.floor(rnd() * HYD.length)], 0.9 + 0.15 * rnd());
+          else {
+            var k = Math.floor(d * 1.15 + Math.atan2(dy, dx + dz * 0.7) * 0.8);
+            col = G(pal[((k % 3) + 3) % 3], 0.78 + 0.3 * (d / R));
+          }
+        }
+        set(Math.round(cx) + dx, Math.round(cy) + dy, Math.round(cz) + dz, col);
+      }
+    }
+
+    blob(0, 25, 0, 11, 9, 11, G("#4f7a35", 0.55));
+    for (var i = 0; i < 16; i++) {
+      var a = i / 16 * 6.283 + rnd() * 0.3, r0 = 8 + rnd() * 3, cy = 21 + rnd() * 7;
+      blob(Math.round(Math.cos(a) * r0), Math.round(cy), Math.round(Math.sin(a) * r0), 3, 1, 3, G(rnd() > .5 ? "#6fa447" : "#8bbd5a", 0.8 + rnd() * 0.3));
+    }
+
+    var kinds = ["hyd", "rose", "daisy", "rose", "hyd", "daisy", "rose", "hyd"], pals = [0, PINK, 0, YEL, 0, 0, CRIM, 0];
+    for (var i = 0; i < 8; i++) {
+      var a = 2.4 + i * 0.62, rr = 6 + (i % 3) * 1.5;
+      flower(Math.cos(a) * rr, 25 + (i % 4) * 2.2, Math.sin(a) * rr - 2, 3.6, kinds[i], pals[i]);
+    }
+
+    [[-4, 35], [4, 36]].forEach(function(p) {
+      for (var y = 28; y < p[1]; y++) set(p[0], y, 0, G("#4f7a35", 0.9));
+      blob(p[0], p[1] + 1, 0, 2, 2, 2, G("#e48a9c"));
+      set(p[0], p[1] + 2, 0, G("#c8284a"));
+    });
+
+    flower(5, 28, 0, 5.6, "hyd"); flower(3, 31, -3, 4.5, "hyd"); flower(8, 24, 0, 3.6, "hyd");
+    flower(-8, 27, 3, 3.7, "rose", YEL); flower(-9.5, 21.5, 4, 3.4, "rose", YEL);
+    flower(-1, 28, 6, 4.2, "daisy"); flower(-4, 21, 7, 4.4, "daisy"); flower(-6, 32, 2, 3, "daisy");
+    flower(5, 21, 7, 4.2, "rose", CRIM); flower(11, 22, 3, 3.4, "rose", YEL); flower(1, 24, 6.5, 2.8, "rose", PINK);
+
+    // WebGL setup
+    var canvas = document.getElementById("c");
+    var ren = new THREE.WebGLRenderer({ canvas: canvas, antialias: true, alpha: false, powerPreference: "high-performance" });
+    ren.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+
+    var scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x0d0b0a);
+
+    var cam = new THREE.PerspectiveCamera(36, 1, 1, 400);
+    scene.add(new THREE.AmbientLight(0xffffff, 0.72));
+    var dl = new THREE.DirectionalLight(0xffffff, 0.75); dl.position.set(30, 60, 40); scene.add(dl);
+    var dl2 = new THREE.DirectionalLight(0xffd9b0, 0.35); dl2.position.set(-40, 10, -30); scene.add(dl2);
+
+    var arr = Array.from(V.values());
+    var geom = new THREE.BoxGeometry(0.95, 0.95, 0.95);
+    var mat = new THREE.MeshLambertMaterial({ color: 0xffffff });
+    var mesh = new THREE.InstancedMesh(geom, mat, arr.length);
+
+    var m = new THREE.Matrix4();
+    arr.forEach(function(v, i) {
+      m.makeTranslation(v[0], v[1], v[2]);
+      mesh.setMatrixAt(i, m);
+      mesh.setColorAt(i, v[3] instanceof THREE.Color ? v[3] : new THREE.Color(v[3]));
+    });
+    mesh.instanceMatrix.needsUpdate = true;
+    if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+
+    var grp = new THREE.Group();
+    mesh.position.y = -14;
+    grp.add(mesh);
+    scene.add(grp);
+
+    var yaw = 0.15, pitch = 0.12, baseDist = 95, zoom = 1, auto = true, speed = 1;
+    function resize() {
+      var w = window.innerWidth || document.documentElement.clientWidth || 360;
+      var h = window.innerHeight || document.documentElement.clientHeight || 640;
+      ren.setSize(w, h, false);
+      cam.aspect = w / h;
+      baseDist = w / h < 0.9 ? 120 / (w / h) * 0.52 + 12 : 100;
+      cam.updateProjectionMatrix();
+    }
+    window.addEventListener("resize", resize);
+    window.addEventListener("orientationchange", function() { setTimeout(resize, 150); });
+    resize();
+
+    // Touch & Pointer controls (including pinch zoom)
+    var pts = new Map(), lx = 0, ly = 0, lastPinch = 0;
+    var bar = document.getElementById("bar"), tmr;
+    function showBar() {
+      bar.classList.remove("hide");
+      clearTimeout(tmr);
+      tmr = setTimeout(function() { bar.classList.add("hide"); }, 3500);
+    }
+
+    canvas.addEventListener("pointerdown", function(e) {
+      pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      canvas.setPointerCapture(e.pointerId);
+      if (pts.size === 1) { lx = e.clientX; ly = e.clientY; }
+      else if (pts.size === 2) {
+        var p = Array.from(pts.values());
+        lastPinch = Math.hypot(p[0].x - p[1].x, p[0].y - p[1].y);
+      }
+      showBar();
+    });
+
+    canvas.addEventListener("pointermove", function(e) {
+      if (!pts.has(e.pointerId)) return;
+      pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (pts.size === 1) {
+        yaw += (e.clientX - lx) * 0.01;
+        pitch = Math.max(-0.6, Math.min(1.0, pitch + (e.clientY - ly) * 0.006));
+        lx = e.clientX; ly = e.clientY;
+      } else if (pts.size === 2) {
+        var p = Array.from(pts.values());
+        var d = Math.hypot(p[0].x - p[1].x, p[0].y - p[1].y);
+        if (lastPinch > 0) {
+          zoom = Math.max(0.5, Math.min(2.0, zoom * (lastPinch / d)));
+        }
+        lastPinch = d;
+      }
+    });
+
+    function endPtr(e) {
+      pts.delete(e.pointerId);
+      if (pts.size === 1) {
+        var rem = Array.from(pts.values())[0];
+        lx = rem.x; ly = rem.y;
+      }
+      lastPinch = 0;
+    }
+    canvas.addEventListener("pointerup", endPtr);
+    canvas.addEventListener("pointercancel", endPtr);
+
+    var pp = document.getElementById("pp");
+    pp.onclick = function() { auto = !auto; pp.textContent = auto ? "إيقاف" : "تشغيل"; showBar(); };
+    document.getElementById("sp").oninput = function(e) { speed = +e.target.value; showBar(); };
+    showBar();
+    statusEl.style.display = "none";
+
+    var last = performance.now();
+    function loop(t) {
+      var dt = (t - last) / 1000;
+      last = t;
+      if (auto && pts.size === 0) yaw += dt * 0.6 * speed;
+      grp.rotation.y = yaw;
+      var dist = baseDist * zoom;
+      cam.position.set(0, Math.sin(pitch) * dist, Math.cos(pitch) * dist);
+      cam.lookAt(0, 0, 0);
+      ren.render(scene, cam);
+      requestAnimationFrame(loop);
+    }
+    requestAnimationFrame(loop);
+  } catch (err) {
+    statusEl.textContent = "حدث خطأ في تشغيل العرض: " + err.message;
+  }
+}
+</script>
+</body>
+</html>
